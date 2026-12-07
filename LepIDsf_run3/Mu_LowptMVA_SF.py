@@ -74,9 +74,9 @@ class HZZMuonLowPtMVASF:
             raise ValueError('Nonfinite muon pt or eta')
         if pt < 5.0:
             raise ValueError('Muon pT below 5 GeV HZZ SF acceptance: %g' % pt)
-        # Follow official LeptonSFHelper.cc overflow protection.
-        map_pt = min(pt, 199.0)
+        # Use the last valid pT bin for muons above the SF map range.
         xaxis, yaxis = self.sf.GetXaxis(), self.sf.GetYaxis()
+        map_pt = min(pt, yaxis.GetXmax() - 1e-4)
         bx = xaxis.FindFixBin(eta)
         by = yaxis.FindFixBin(map_pt)
         if not (1 <= bx <= self.sf.GetNbinsX() and

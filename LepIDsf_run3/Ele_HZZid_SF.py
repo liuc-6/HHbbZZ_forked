@@ -103,7 +103,10 @@ class HZZElectronIDSF:
         # underflow or overflow bins for inputs outside the map acceptance.
         ypt = min(pt, 499.0)
         xax, yax = h.GetXaxis(), h.GetYaxis()
-        bx, by = xax.FindFixBin(sceta), yax.FindFixBin(ypt)
+        # Clamp SC eta to the nearest valid SF bin.
+        eps = 1e-4
+        map_sceta = min(max(sceta, xax.GetXmin() + eps), xax.GetXmax() - eps)
+        bx, by = xax.FindFixBin(map_sceta), yax.FindFixBin(ypt)
         if not (1 <= bx <= h.GetNbinsX() and 1 <= by <= h.GetNbinsY()):
             raise ValueError(
                 "HZZ electron ID SF outside map: year=%s tag=%s "
