@@ -119,6 +119,8 @@ keep mass4e
 keep mass4mu
 keep mass2e2mu
 keep is*
+keep selected*
+keep ZZCand*
 #
 #
 #       kFactors

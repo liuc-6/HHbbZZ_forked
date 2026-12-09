@@ -21,86 +21,171 @@ from kFactorProducer_Run3 import create_kfactor_producer
 
 
 # ============================================================
-# 1. Electron HZZ ID SF
-#    Common for all Run 3 eras (2022-2024)
+# 1. Selected-electron SF products
 # ============================================================
 
-HZZ_ELE_SF_BRANCHES = {
-    "ElectronHZZIDSF":      "F",
-    "ElectronHZZIDSFUp":    "F",
-    "ElectronHZZIDSFDown":  "F",
-    "ElectronHZZIDSFValid": "O",
-    "Weight_withHZZEleID":  "F",
+SELECTED_ELECTRON_SF_BRANCHES = {
+    "selectedElectronRecoSF":          "F",
+    "selectedElectronRecoSFUp":        "F",
+    "selectedElectronRecoSFDown":      "F",
+
+    "selectedElectronHZZIDSF":         "F",
+    "selectedElectronHZZIDSFUp":       "F",
+    "selectedElectronHZZIDSFDown":     "F",
 }
 
 
 def book_hzz_ele_sf_branches(out):
-    for name, dtype in HZZ_ELE_SF_BRANCHES.items():
+    for name, dtype in SELECTED_ELECTRON_SF_BRANCHES.items():
         out.branch(name, dtype)
 
 
 def fill_hzz_ele_sf_branches(
-    out, nominal, up, down, valid, weight
+    out,
+    reco_nominal,
+    reco_up,
+    reco_down,
+    id_nominal,
+    id_up,
+    id_down,
 ):
     values = {
-        "ElectronHZZIDSF":      nominal,
-        "ElectronHZZIDSFUp":    up,
-        "ElectronHZZIDSFDown":  down,
-        "ElectronHZZIDSFValid": valid,
-        "Weight_withHZZEleID":  weight,
+        "selectedElectronRecoSF":       reco_nominal,
+        "selectedElectronRecoSFUp":     reco_up,
+        "selectedElectronRecoSFDown":   reco_down,
+
+        "selectedElectronHZZIDSF":      id_nominal,
+        "selectedElectronHZZIDSFUp":    id_up,
+        "selectedElectronHZZIDSFDown":  id_down,
     }
 
     for name, value in values.items():
         out.fillBranch(name, value)
 
-
 # ============================================================
-# 2. Muon Low-pT MVA ID SF
-#    Common for all Run 3 eras (2022-2024)
-#
-#    Also stores the combined Electron + Muon ID weight.
+# 2. Selected-muon SF products
 # ============================================================
 
-LOWPTMVA_MU_SF_BRANCHES = {
-    # Muon Low-pT MVA ID SF
-    "MuonLowPtMVASF":       "F",
-    "MuonLowPtMVASFUp":     "F",
-    "MuonLowPtMVASFDown":   "F",
-    "MuonLowPtMVASFValid":  "O",
-    "Weight_withLowPtMVAMuID": "F",
-
-    # Combined Electron HZZ ID + Muon Low-pT MVA ID
-    "Weight_withHZZEleID_LowPtMVAMuID": "F",
-    "HZZEleID_LowPtMVAMuID_SFValid":     "O",
+SELECTED_MUON_SF_BRANCHES = {
+    "selectedMuonLowPtMVASF":       "F",
+    "selectedMuonLowPtMVASFUp":     "F",
+    "selectedMuonLowPtMVASFDown":   "F",
 }
 
-
 def book_lowptmva_mu_sf_branches(out):
-    for name, dtype in LOWPTMVA_MU_SF_BRANCHES.items():
+    for name, dtype in SELECTED_MUON_SF_BRANCHES.items():
         out.branch(name, dtype)
 
-
 def fill_lowptmva_mu_sf_branches(
-    out, nominal, up, down, valid,
-    weight_mu, weight_combined, combined_valid
+    out,
+    nominal,
+    up,
+    down,
 ):
     values = {
-        # Muon Low-pT MVA ID SF
-        "MuonLowPtMVASF":       nominal,
-        "MuonLowPtMVASFUp":     up,
-        "MuonLowPtMVASFDown":   down,
-        "MuonLowPtMVASFValid":  valid,
-        "Weight_withLowPtMVAMuID": weight_mu,
-
-        # Combined Electron + Muon ID SF
-        "Weight_withHZZEleID_LowPtMVAMuID": weight_combined,
-        "HZZEleID_LowPtMVAMuID_SFValid":     combined_valid,
+        "selectedMuonLowPtMVASF":      nominal,
+        "selectedMuonLowPtMVASFUp":    up,
+        "selectedMuonLowPtMVASFDown":  down,
     }
 
     for name, value in values.items():
         out.fillBranch(name, value)
 
 
+# ============================================================
+# 3. Per-lepton source SFs
+# ============================================================
+
+PER_LEPTON_SOURCE_SF_BRANCHES = {
+    "Electron_HZZID_sf":     "nElectron",
+    "Electron_HZZID_sfUp":   "nElectron",
+    "Electron_HZZID_sfDown": "nElectron",
+    "Muon_LowPtMVA_sf":      "nMuon",
+    "Muon_LowPtMVA_sfUp":    "nMuon",
+    "Muon_LowPtMVA_sfDown":  "nMuon",
+}
+
+def book_per_lepton_source_sf_branches(out):
+    for name, len_var in PER_LEPTON_SOURCE_SF_BRANCHES.items():
+        out.branch(
+            name,
+            "F",
+            lenVar=len_var,
+            limitedPrecision=12,
+        )
+
+def fill_per_lepton_source_sf_branches(
+    out,
+    electron_sf,
+    electron_sf_up,
+    electron_sf_down,
+    muon_sf,
+    muon_sf_up,
+    muon_sf_down,
+):
+    values = {
+        "Electron_HZZID_sf":     electron_sf,
+        "Electron_HZZID_sfUp":   electron_sf_up,
+        "Electron_HZZID_sfDown": electron_sf_down,
+        "Muon_LowPtMVA_sf":      muon_sf,
+        "Muon_LowPtMVA_sfUp":    muon_sf_up,
+        "Muon_LowPtMVA_sfDown":  muon_sf_down,
+    }
+
+    for name, value in values.items():
+        out.fillBranch(name, value)
+# ============================================================
+# 4. Per-lepton data/MC scale factors
+#
+# Electron_dataMC    = electron reco SF * HZZ ID SF
+# Electron_dataMCUnc = relative uncertainty
+#
+# Muon_dataMC        = muon HZZ/Low-pT-MVA SF
+# Muon_dataMCUnc     = relative uncertainty
+# ============================================================
+
+def book_lepton_datamc_branches(out):
+    out.branch(
+        "Electron_dataMC",
+        "F",
+        lenVar="nElectron",
+        title="electron data/MC correction",
+        limitedPrecision=12,
+    )
+    out.branch(
+        "Electron_dataMCUnc",
+        "F",
+        lenVar="nElectron",
+        title="electron data/MC correction relative uncertainty",
+        limitedPrecision=12,
+    )
+    out.branch(
+        "Muon_dataMC",
+        "F",
+        lenVar="nMuon",
+        title="muon data/MC correction",
+        limitedPrecision=12,
+    )
+    out.branch(
+        "Muon_dataMCUnc",
+        "F",
+        lenVar="nMuon",
+        title="muon data/MC correction relative uncertainty",
+        limitedPrecision=12,
+    )
+
+def fill_lepton_datamc_branches(
+    out,
+    electron_sf,
+    electron_unc,
+    muon_sf,
+    muon_unc,
+):
+    out.fillBranch("Electron_dataMC", electron_sf)
+    out.fillBranch("Electron_dataMCUnc", electron_unc)
+
+    out.fillBranch("Muon_dataMC", muon_sf)
+    out.fillBranch("Muon_dataMCUnc", muon_unc)
 
 def get_electron_sf_2022(data_tag, isMC):
     """Get electron scale factor corrections for 2022."""
@@ -312,9 +397,6 @@ def get_electron_scale_res_2023(data_tag, isMC, overwritePt):
 def get_electron_sf_2024(data_tag, isMC):
     """Get electron scale factor corrections for 2024 Prompt."""
 
-    # 2024 prompt uses split JSONs:
-    #   - electron_v1.json.gz      : reco SF
-    #   - electronID_v1.json.gz    : ID SF
     reco_id_json = "/cvmfs/cms-griddata.cern.ch/cat/metadata/EGM/Run3-24CDEReprocessingFGHIPrompt-Summer24-NanoAODv15/latest/electron.json.gz"
     
     era = "2024Prompt"
@@ -326,9 +408,8 @@ def get_electron_sf_2024(data_tag, isMC):
     set_name = "Electron-ID-SF"
 
     def reco_wp(pt):
-        # 2024 prompt: RecoBelow20 is still missing
         if pt < 20:
-            return None
+            return "RecoBelow20"
         elif pt <= 75:
             return "Reco20to75"
         else:

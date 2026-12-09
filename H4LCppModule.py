@@ -3,6 +3,7 @@ from PhysicsTools.NanoAODTools.postprocessing.framework.datamodel import Collect
 import ROOT
 import yaml
 import os
+import math
 from array import array
 from Helper import *
 from selection_variations import VIEWS, FIELDS, shifted_value, validate_inputs, snapshot, fill_results
@@ -11,6 +12,10 @@ from corrections_config import (
     fill_hzz_ele_sf_branches,
     book_lowptmva_mu_sf_branches,
     fill_lowptmva_mu_sf_branches,
+    book_per_lepton_source_sf_branches,
+    fill_per_lepton_source_sf_branches,
+    book_lepton_datamc_branches,
+    fill_lepton_datamc_branches,
 )
 from LepIDsf_run3.Ele_HZZid_SF import HZZElectronIDSF
 from LepIDsf_run3.Mu_LowptMVA_SF import HZZMuonLowPtMVASF
@@ -156,6 +161,10 @@ class HZZAnalysisCppProducer(Module):
         self.out = wrappedOutputTree
         book_hzz_ele_sf_branches(self.out)
         book_lowptmva_mu_sf_branches(self.out)
+        # Per-lepton efficiency SF branches are stored only for MC 4l samples.
+        if self.isMC and self.analysisMode in ("4l", "4l2j"):
+            book_per_lepton_source_sf_branches(self.out)
+            book_lepton_datamc_branches(self.out)
 
         for field, kind in FIELDS.items():
             self.out.branch("Sel_" + field, kind, lenVar="nSel")
@@ -230,8 +239,19 @@ class HZZAnalysisCppProducer(Module):
         self.out.branch("GENmj2", "F")
         self.out.branch("EvtNum", "I")
         self.out.branch("Weight", "F")
-        self.out.branch("dataMCWeight_new", "F")
-        self.out.branch("prefiringWeight", "F")
+        
+        if self.isMC and self.analysisMode in ("4l", "4l2j"):
+            self.out.branch("ZZCand_dataMCWeight", "F")
+            
+            self.out.branch("ZZCand_dataMCWeight_ElectronRecoUp", "F")
+            self.out.branch("ZZCand_dataMCWeight_ElectronRecoDown", "F")
+
+            self.out.branch("ZZCand_dataMCWeight_ElectronHZZIDUp", "F")
+            self.out.branch("ZZCand_dataMCWeight_ElectronHZZIDDown", "F")
+
+            self.out.branch("ZZCand_dataMCWeight_MuonLowPtMVAUp", "F")
+            self.out.branch("ZZCand_dataMCWeight_MuonLowPtMVADown", "F")
+        
         self.out.branch("passedTrig", "O")
         self.out.branch("passedFullSelection", "O")
         
@@ -459,8 +479,15 @@ class HZZAnalysisCppProducer(Module):
         passedZXCRSelection = False
         passedFiducialSelection = False
         nZXCRFailedLeptons = 0
-        prefiringWeight = 1
-        dataMCWeight_new = 1
+        
+        ZZCand_dataMCWeight = 1
+        ZZCand_dataMCWeight_ElectronRecoUp = 1.0
+        ZZCand_dataMCWeight_ElectronRecoDown = 1.0
+        ZZCand_dataMCWeight_ElectronHZZIDUp = 1.0
+        ZZCand_dataMCWeight_ElectronHZZIDDown = 1.0
+        ZZCand_dataMCWeight_MuonLowPtMVAUp = 1.0
+        ZZCand_dataMCWeight_MuonLowPtMVADown = 1.0
+        
         mass4e = 0
         mass2e2mu = 0
         mass4mu = 0
@@ -1050,108 +1077,166 @@ class HZZAnalysisCppProducer(Module):
             mass2e2mu = mass4l
         if (finalState == 1 if passedZXCRSelection else self.worker.flag4mu):
             mass4mu = mass4l
-            
-        if self.isMC:
-            Weight = event.genWeight * dataMCWeight_new * prefiringWeight
-        else:
-            Weight = 1.0
-            
+
 
         # ============================================================
-        # HZZ Electron ID SF
-        # Apply only to selected electrons with pt >= 7 GeV
+        # Per-lepton source SF arrays
+        # NanoAOD Electron/Muon indices. Out-of-range leptons keep SF=1.
         # ============================================================
 
-        electronHZZIDSF = 1.0
-        electronHZZIDSFUp = 1.0
-        electronHZZIDSFDown = 1.0
-        electronHZZIDSFValid = False
-        Weight_withHZZEleID = -999.0
+        ElectronHZZIDSFs = [1.0] * len(electrons)
+        ElectronHZZIDSFUps = [1.0] * len(electrons)
+        ElectronHZZIDSFDowns = [1.0] * len(electrons)
+        
+        ElectronDataMCSFs = [1.0] * len(electrons)
+        ElectronDataMCUncs = [0.5] * len(electrons)
 
-        if self.isMC and foundZZCandidate and self.hzzElectronIDSF is not None:
+        MuonLowPtMVASFs = [1.0] * len(muons)
+        MuonLowPtMVASFUps = [1.0] * len(muons)
+        MuonLowPtMVASFDowns = [1.0] * len(muons)
+        
+        MuonDataMCSFs = [1.0] * len(muons)
+        MuonDataMCUncs = [0.5] * len(muons)
 
-            all_electrons_covered = True
+        if (
+            self.isMC
+            and self.analysisMode in ("4l", "4l2j")
+            and self.hzzElectronIDSF is not None
+        ):
+            for electron_idx, ele in enumerate(electrons):
 
-            for leg in range(4):
-                idx = int(self.worker.candidateLepIdx[leg])
-                pdgid = abs(int(self.worker.candidateLepPdgId[leg]))
-
-                if pdgid != 11:
-                    continue
-
-                ele = electrons[idx]
-
-                if ele.pt < 7.0:
-                    all_electrons_covered = False
-                    continue
-
-                sf, sf_up, sf_down = self.hzzElectronIDSF.evaluate(
+                (
+                    ElectronHZZIDSFs[electron_idx],
+                    ElectronHZZIDSFUps[electron_idx],
+                    ElectronHZZIDSFDowns[electron_idx],
+                ) = self.hzzElectronIDSF.evaluate(
                     ele.pt,
                     ele.eta,
                     ele.deltaEtaSC,
-                    ele.phi
+                    ele.phi,
+                )
+                reco_sf = ele.Reco_sf
+                reco_sf_up = ele.Reco_sfUp
+                reco_sf_down = ele.Reco_sfDown
+
+                id_sf = ElectronHZZIDSFs[electron_idx]
+                id_sf_up = ElectronHZZIDSFUps[electron_idx]
+                id_sf_down = ElectronHZZIDSFDowns[electron_idx]
+
+                if reco_sf != 0.0 and id_sf != 0.0:
+                    reco_error = max(
+                        abs(reco_sf_up - reco_sf),
+                        abs(reco_sf - reco_sf_down),
+                    )
+                    id_error = max(
+                        abs(id_sf_up - id_sf),
+                        abs(id_sf - id_sf_down),
+                    )
+
+                    ElectronDataMCSFs[electron_idx] = reco_sf * id_sf
+                    ElectronDataMCUncs[electron_idx] = math.sqrt(
+                        (reco_error / reco_sf) ** 2
+                        + (id_error / id_sf) ** 2
+                    )
+
+        if (
+            self.isMC
+            and self.analysisMode in ("4l", "4l2j")
+            and self.LowptMVAMuonIDSF is not None
+        ):
+            for muon_idx, mu in enumerate(muons):
+
+                (
+                    MuonLowPtMVASFs[muon_idx],
+                    MuonLowPtMVASFUps[muon_idx],
+                    MuonLowPtMVASFDowns[muon_idx],
+                ) = self.LowptMVAMuonIDSF.evaluate(
+                    mu.pt,
+                    mu.eta,
                 )
 
-                electronHZZIDSF *= sf
-                electronHZZIDSFUp *= sf_up
-                electronHZZIDSFDown *= sf_down
+                muon_sf = MuonLowPtMVASFs[muon_idx]
+                muon_sf_up = MuonLowPtMVASFUps[muon_idx]
+                muon_sf_down = MuonLowPtMVASFDowns[muon_idx]
 
-            electronHZZIDSFValid = all_electrons_covered
+                if muon_sf != 0.0:
+                    muon_error = max(
+                        abs(muon_sf_up - muon_sf),
+                        abs(muon_sf - muon_sf_down),
+                    )
 
-            Weight_withHZZEleID = Weight * electronHZZIDSF
-
-
+                    MuonDataMCSFs[muon_idx] = muon_sf
+                    MuonDataMCUncs[muon_idx] = muon_error / muon_sf
+                    
         # ============================================================
-        # Muon Low-pT MVA ID SF
-        # Apply to final ZZ muons with pt >= 5 GeV
+        # Event-level SF products for the four leptons belonging to the final selected ZZ candidate
         # ============================================================
 
-        muonLowPtMVASF = 1.0
-        muonLowPtMVASFUp = 1.0
-        muonLowPtMVASFDown = 1.0
-        muonLowPtMVASFValid = False
+        selectedElectronRecoSF = 1.0
+        selectedElectronRecoSFUp = 1.0
+        selectedElectronRecoSFDown = 1.0
 
-        Weight_withLowPtMVAMuID = -999.0
-        Weight_withHZZEleID_LowPtMVAMuID = -999.0
-        HZZEleID_LowPtMVAMuID_SFValid = False
+        selectedElectronHZZIDSF = 1.0
+        selectedElectronHZZIDSFUp = 1.0
+        selectedElectronHZZIDSFDown = 1.0
 
-        if self.isMC and foundZZCandidate and self.LowptMVAMuonIDSF is not None:
+        selectedMuonLowPtMVASF = 1.0
+        selectedMuonLowPtMVASFUp = 1.0
+        selectedMuonLowPtMVASFDown = 1.0
 
-            all_muons_covered = True
-
+        if (
+            self.isMC
+            and foundZZCandidate
+            and self.analysisMode in ("4l", "4l2j")
+        ):
             for leg in range(4):
                 idx = int(self.worker.candidateLepIdx[leg])
                 pdgid = abs(int(self.worker.candidateLepPdgId[leg]))
 
-                if pdgid != 13:
-                    continue
+                # Electron leg
+                if pdgid == 11 and self.hzzElectronIDSF is not None:
+                    ele = electrons[idx]
 
-                mu = muons[idx]
+                    selectedElectronRecoSF *= ele.Reco_sf
+                    selectedElectronRecoSFUp *= ele.Reco_sfUp
+                    selectedElectronRecoSFDown *= ele.Reco_sfDown
 
-                if mu.pt < 5.0:
-                    all_muons_covered = False
-                    continue
+                    selectedElectronHZZIDSF *= ElectronHZZIDSFs[idx]
+                    selectedElectronHZZIDSFUp *= ElectronHZZIDSFUps[idx]
+                    selectedElectronHZZIDSFDown *= ElectronHZZIDSFDowns[idx]
 
-                sf, sf_up, sf_down = self.LowptMVAMuonIDSF.evaluate(
-                    mu.pt, mu.eta
-                )
+                # Muon leg
+                elif pdgid == 13 and self.LowptMVAMuonIDSF is not None:
+                    mu = muons[idx]
 
-                muonLowPtMVASF *= sf
-                muonLowPtMVASFUp *= sf_up
-                muonLowPtMVASFDown *= sf_down
+                    selectedMuonLowPtMVASF *= MuonLowPtMVASFs[idx]
+                    selectedMuonLowPtMVASFUp *= MuonLowPtMVASFUps[idx]
+                    selectedMuonLowPtMVASFDown *= MuonLowPtMVASFDowns[idx]
 
-            muonLowPtMVASFValid = all_muons_covered
+        if (
+            self.isMC
+            and foundZZCandidate
+            and self.analysisMode in ("4l", "4l2j")
+        ):
+            # Nominal:
+            ZZCand_dataMCWeight = (selectedElectronRecoSF * selectedElectronHZZIDSF * selectedMuonLowPtMVASF)
+        
+            # Electron reconstruction SF systematic: vary only electron reco SF.
+            ZZCand_dataMCWeight_ElectronRecoUp = (selectedElectronRecoSFUp * selectedElectronHZZIDSF * selectedMuonLowPtMVASF)
+            ZZCand_dataMCWeight_ElectronRecoDown = (selectedElectronRecoSFDown * selectedElectronHZZIDSF * selectedMuonLowPtMVASF)
 
-            Weight_withLowPtMVAMuID = Weight * muonLowPtMVASF
+            # Electron HZZ ID SF systematic: vary only electron HZZ ID SF.
+            ZZCand_dataMCWeight_ElectronHZZIDUp = (selectedElectronRecoSF * selectedElectronHZZIDSFUp * selectedMuonLowPtMVASF)
+            ZZCand_dataMCWeight_ElectronHZZIDDown = (selectedElectronRecoSF * selectedElectronHZZIDSFDown * selectedMuonLowPtMVASF)
 
-            Weight_withHZZEleID_LowPtMVAMuID = (
-                Weight * electronHZZIDSF * muonLowPtMVASF
-            )
+            # Muon Low-pT-MVA SF systematic: vary only muon Low-pT-MVA SF.
+            ZZCand_dataMCWeight_MuonLowPtMVAUp = (selectedElectronRecoSF * selectedElectronHZZIDSF * selectedMuonLowPtMVASFUp)
+            ZZCand_dataMCWeight_MuonLowPtMVADown = (selectedElectronRecoSF * selectedElectronHZZIDSF * selectedMuonLowPtMVASFDown)
 
-            HZZEleID_LowPtMVAMuID_SFValid = (
-                electronHZZIDSFValid and muonLowPtMVASFValid
-            )
-
+        if self.isMC:
+            Weight = event.genWeight * ZZCand_dataMCWeight
+        else:
+            Weight = 1.0
 
         self.out.fillBranch("mass4l", mass4l)
         self.out.fillBranch("GENmass4l", GENmass4l)
@@ -1239,29 +1324,52 @@ class HZZAnalysisCppProducer(Module):
         self.out.fillBranch("GENetaj2", GENetaj2)
         self.out.fillBranch("GENphij2", GENphij2)
         self.out.fillBranch("GENmj2", GENmj2)
-
-        self.out.fillBranch("dataMCWeight_new", dataMCWeight_new)
-        self.out.fillBranch("prefiringWeight", prefiringWeight)
         self.out.fillBranch("Weight", Weight)
         
+        if self.isMC and self.analysisMode in ("4l", "4l2j"):
+            self.out.fillBranch("ZZCand_dataMCWeight", ZZCand_dataMCWeight)
+            
+            self.out.fillBranch("ZZCand_dataMCWeight_ElectronRecoUp", ZZCand_dataMCWeight_ElectronRecoUp)
+            self.out.fillBranch("ZZCand_dataMCWeight_ElectronRecoDown", ZZCand_dataMCWeight_ElectronRecoDown)
+
+            self.out.fillBranch("ZZCand_dataMCWeight_ElectronHZZIDUp", ZZCand_dataMCWeight_ElectronHZZIDUp)
+            self.out.fillBranch("ZZCand_dataMCWeight_ElectronHZZIDDown", ZZCand_dataMCWeight_ElectronHZZIDDown)
+
+            self.out.fillBranch("ZZCand_dataMCWeight_MuonLowPtMVAUp", ZZCand_dataMCWeight_MuonLowPtMVAUp)
+            self.out.fillBranch("ZZCand_dataMCWeight_MuonLowPtMVADown", ZZCand_dataMCWeight_MuonLowPtMVADown)
+
         fill_hzz_ele_sf_branches(
             self.out,
-            electronHZZIDSF,
-            electronHZZIDSFUp,
-            electronHZZIDSFDown,
-            electronHZZIDSFValid,
-            Weight_withHZZEleID,
+            selectedElectronRecoSF,
+            selectedElectronRecoSFUp,
+            selectedElectronRecoSFDown,
+            selectedElectronHZZIDSF,
+            selectedElectronHZZIDSFUp,
+            selectedElectronHZZIDSFDown,
         )
         fill_lowptmva_mu_sf_branches(
             self.out,
-            muonLowPtMVASF,
-            muonLowPtMVASFUp,
-            muonLowPtMVASFDown,
-            muonLowPtMVASFValid,
-            Weight_withLowPtMVAMuID,
-            Weight_withHZZEleID_LowPtMVAMuID,
-            HZZEleID_LowPtMVAMuID_SFValid,
+            selectedMuonLowPtMVASF,
+            selectedMuonLowPtMVASFUp,
+            selectedMuonLowPtMVASFDown,
         )
+        if self.isMC and self.analysisMode in ("4l", "4l2j"):
+            fill_per_lepton_source_sf_branches(
+                self.out,
+                ElectronHZZIDSFs,
+                ElectronHZZIDSFUps,
+                ElectronHZZIDSFDowns,
+                MuonLowPtMVASFs,
+                MuonLowPtMVASFUps,
+                MuonLowPtMVASFDowns,
+            )
+            fill_lepton_datamc_branches(
+                self.out,
+                ElectronDataMCSFs,
+                ElectronDataMCUncs,
+                MuonDataMCSFs,
+                MuonDataMCUncs,
+            )
 
         self.out.fillBranch("GENlep_id", GENlep_id)
         self.out.fillBranch("GENlep_Hindex", GENlep_Hindex)

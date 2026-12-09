@@ -4,7 +4,7 @@ Maps and special-region logic ported from:
 https://github.com/CJLST/ZZAnalysis/blob/Run3/AnalysisStep/src/LeptonSFHelper.cc
 
 Only the electron ID/selection SF is returned. Electron reconstruction SF must be applied separately.
-These files are only available for electrons with pt > 7GeV !!!
+The measured acceptance is taken directly from the histogram axes.
 
 """
 
@@ -101,12 +101,30 @@ class HZZElectronIDSF:
 
         # Follow the HZZ helper's upper-pt treatment, but never silently use
         # underflow or overflow bins for inputs outside the map acceptance.
-        ypt = min(pt, 499.0)
-        xax, yax = h.GetXaxis(), h.GetYaxis()
-        # Clamp SC eta to the nearest valid SF bin.
+        xax = h.GetXaxis()
+        yax = h.GetYaxis()
+
+        pt_min = yax.GetXmin()
+        pt_max = yax.GetXmax()
+
+        # CJLST-style fallback below the measured SF range.
+        if pt < pt_min:
+            return 1.0, 1.5, 0.5
+
         eps = 1e-4
-        map_sceta = min(max(sceta, xax.GetXmin() + eps), xax.GetXmax() - eps)
-        bx, by = xax.FindFixBin(map_sceta), yax.FindFixBin(ypt)
+
+        # Use the last valid pT bin above the histogram range.
+        map_pt = min(pt, pt_max - eps)
+
+        # Follow the CJLST treatment of SC eta by clamping to
+        # the nearest valid histogram bin.
+        map_sceta = min(
+            max(sceta, xax.GetXmin() + eps),
+            xax.GetXmax() - eps,
+        )
+
+        bx = xax.FindFixBin(map_sceta)
+        by = yax.FindFixBin(map_pt)
         if not (1 <= bx <= h.GetNbinsX() and 1 <= by <= h.GetNbinsY()):
             raise ValueError(
                 "HZZ electron ID SF outside map: year=%s tag=%s "
@@ -117,10 +135,21 @@ class HZZElectronIDSF:
             )
         nominal = float(h.GetBinContent(bx, by))
         absolute_error = float(h.GetBinError(bx, by))
-        if not (math.isfinite(nominal) and math.isfinite(absolute_error)
-                and nominal > 0 and absolute_error >= 0):
-            raise ValueError("Invalid HZZ electron SF bin: SF=%g error=%g" % (nominal, absolute_error))
 
+        # CJLST fallback for an unmeasured/empty SF bin.
+        if nominal == 0.0:
+            return 1.0, 1.5, 0.5
+
+        if not (
+            math.isfinite(nominal)
+            and math.isfinite(absolute_error)
+            and nominal > 0.0
+            and absolute_error >= 0.0
+        ):
+            raise ValueError(
+                "Invalid HZZ electron SF bin: SF=%g error=%g"
+                % (nominal, absolute_error)
+            )
         # HZZ helper: for 2023 postBPix low-pt ECAL gap, double uncertainty.
         if use_gap and self.year == 2023 and self.data_tag == "post_BPix":
             absolute_error *= 2.0

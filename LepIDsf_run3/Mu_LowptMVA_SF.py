@@ -6,7 +6,7 @@ Maps: AnalysisStep/data/LeptonEffScaleFactors/Muon_LowPtMVA/*.root
 FINAL: TH2 nominal SF (x=Muon_eta, y=Muon_pt)
 ERROR: TH2 absolute uncertainty, taken from GetBinContent (NOT bin error)
 
-These files are only available for muons with pt > 5GeV !!!
+The measured acceptance is taken directly from the histogram axes.
 """
 import math
 import os
@@ -64,19 +64,35 @@ class HZZMuonLowPtMVASF:
         return h
 
     def evaluate(self, pt, eta):
-        """Return (nominal, nominal+absolute_error, nominal-absolute_error).
-
-        The caller should skip selected muons with pt < 5 GeV and mark the
-        event SF as partially outside the HZZ measured acceptance.
+        """Return (nominal, up, down).
+        The SF-map acceptance is read directly from the histogram axes.
+        Below the pT range or outside the eta range, return the CJLST-style
+        fallback (1.0, 1.5, 0.5). Above the pT range, use the last valid bin.
         """
         pt, eta = float(pt), float(eta)
         if not (math.isfinite(pt) and math.isfinite(eta)):
             raise ValueError('Nonfinite muon pt or eta')
-        if pt < 5.0:
-            raise ValueError('Muon pT below 5 GeV HZZ SF acceptance: %g' % pt)
-        # Use the last valid pT bin for muons above the SF map range.
-        xaxis, yaxis = self.sf.GetXaxis(), self.sf.GetYaxis()
-        map_pt = min(pt, yaxis.GetXmax() - 1e-4)
+        xaxis = self.sf.GetXaxis()
+        yaxis = self.sf.GetYaxis()
+
+        eta_min = xaxis.GetXmin()
+        eta_max = xaxis.GetXmax()
+        pt_min = yaxis.GetXmin()
+        pt_max = yaxis.GetXmax()
+
+        # CJLST-style fallback outside the measured SF acceptance:
+        # nominal SF = 1 and relative uncertainty = 0.5.
+        if (
+            pt < pt_min
+            or eta < eta_min
+            or eta >= eta_max
+        ):
+            return 1.0, 1.5, 0.5
+
+        # For pT above the map range, use the last valid pT bin.
+        eps = 1e-4
+        map_pt = min(pt, pt_max - eps)
+
         bx = xaxis.FindFixBin(eta)
         by = yaxis.FindFixBin(map_pt)
         if not (1 <= bx <= self.sf.GetNbinsX() and
@@ -88,8 +104,19 @@ class HZZMuonLowPtMVASF:
                  yaxis.GetXmin(), yaxis.GetXmax(), self.path))
         sf = float(self.sf.GetBinContent(bx, by))
         absolute_error = float(self.error.GetBinContent(bx, by))
-        if not (math.isfinite(sf) and sf > 0 and
-                math.isfinite(absolute_error) and absolute_error >= 0):
-            raise ValueError('Invalid muon SF=%r error=%r in %s' %
-                             (sf, absolute_error, self.path))
+
+        # CJLST fallback for an unmeasured/empty SF bin.
+        if sf == 0.0:
+            return 1.0, 1.5, 0.5
+
+        if not (
+            math.isfinite(sf)
+            and math.isfinite(absolute_error)
+            and sf > 0.0
+            and absolute_error >= 0.0
+        ):
+            raise ValueError(
+                "Invalid muon SF=%r error=%r in %s"
+                % (sf, absolute_error, self.path)
+            )
         return sf, sf + absolute_error, max(0.0, sf - absolute_error)
